@@ -43,8 +43,11 @@ async function loadRealProfile(username: string): Promise<RealProfileData | null
 
     const [{ data: runs }, { data: races }, { data: offRaces }, { data: completedUq }] =
       await Promise.all([
+        // Hardening 23/12/26 : lit la vue publique restreinte (user_id,
+        // distance, elevation, date) plutôt que la table `runs` elle-même --
+        // cf. migration 0004_runs_public_stats_view.sql.
         supabase
-          .from("runs")
+          .from("runs_public_stats")
           .select("distance, elevation")
           .eq("user_id", profile.id)
           .gte("date", since.toISOString()),
