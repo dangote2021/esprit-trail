@@ -45,7 +45,24 @@ async function getAuthenticatedUserId(): Promise<string | null> {
 }
 
 /** Étape 1 : écrit la sortie dans `runs`. Retourne l'id inséré (pour le FK
- *  optionnel `user_badges.run_id`), ou null si l'insertion échoue. */
+ *  optionnel `user_badges.run_id`), ou null si l'insertion échoue.
+ *
+ *  Hardening 23/12/26 (post-audit, doublons) : un retry réseau (l'insert
+ *  réussit côté serveur mais la réponse n'arrive jamais côté client, qui
+ *  réessaie) ou un futur appel en double à syncRunToSupabase() pour la même
+ *  sortie créait jusqu'ici une ligne `runs` distincte à chaque fois (id
+ *  généré par uuid_generate_v4(), aucune clé de déduplication) — double
+ *  comptage dans le leaderboard, les badges et les quêtes.
+ *
+ *  `runs` a déjà une contrainte `unique(source, external_id)` (pensée à
+ *  l'origine pour les imports Strava/Garmin). Pour manual/tracker,
+ *  `external_id` restait toujours null, donc la contrainte ne protégeait
+ *  rien ici (NULL <> NULL en SQL). On réutilise cette même contrainte, sans
+ *  migration, en posant `external_id = "<user_id>:<run.id>"` — `run.id` est
+ *  l'identifiant stable généré côté client à la saisie (cf. manual-runs.ts),
+ *  le préfixe user_id élimine tout risque de collision entre deux comptes.
+ *  `upsert()` sur ce conflict target : un retry/doublon met à jour la même
+ *  ligne au lieu d'en créer une nouvelle. */
 async function insertRun(userId: string, run: ManualRun): Promise<string | null> {
   const sb = getSupabaseBrowserClient();
   // `runs.source` n'accepte que garmin/coros/suunto/manual (contrainte en
@@ -54,18 +71,22 @@ async function insertRun(userId: string, run: ManualRun): Promise<string | null>
   // sous "manual", la plus honnête des options existantes.
   const { data, error } = await sb
     .from("runs")
-    .insert({
-      user_id: userId,
-      date: run.date,
-      title: run.title,
-      location: run.location ?? null,
-      distance: run.distance,
-      elevation: run.elevation,
-      duration: run.duration,
-      terrain: run.terrain ?? null,
-      source: "manual",
-      polyline: run.polyline ?? null,
-    })
+    .upsert(
+      {
+        user_id: userId,
+        date: run.date,
+        title: run.title,
+        location: run.location ?? null,
+        distance: run.distance,
+        elevation: run.elevation,
+        duration: run.duration,
+        terrain: run.terrain ?? null,
+        source: "manual",
+        external_id: `${userId}:${run.id}`,
+        polyline: run.polyline ?? null,
+      },
+      { onConflict: "source,external_id" },
+    )
     .select("id")
     .single();
   if (error || !data) {
@@ -155,39 +176,87 @@ async function syncQuests(userId: string): Promise<number> {
     ]),
   );
 
-  let xpGained = 0;
-  const rows = getQuests().map((quest) => {
-    const progress = computeProgressFromRuns(quest, realRuns, { utmbIndex });
-    const existing = existingByKey.get(`${quest.id}::${quest.expiresAt}`);
-    const wasCompleted = !!existing?.completed_at;
-    const isCompleted = progress >= quest.target;
-    const nowCompleting = isCompleted && !wasCompleted;
-    if (nowCompleting) xpGained += quest.xpReward;
-
-    return {
-      user_id: userId,
-      quest_id: quest.id,
-      expires_at: quest.expiresAt,
-      progress,
-      completed_at: nowCompleting
-        ? new Date().toISOString()
-        : (existing?.completed_at ?? null),
-    };
-  });
-
+  // Hardening 23/12/26 (post-audit, race XP/quêtes) : l'ancien code calculait
+  // `completed_at` à partir de `existingByKey` (une lecture figée au début de
+  // cet appel) puis upsertait une ligne complète incluant cette valeur. Deux
+  // syncs concurrents du même utilisateur (ex : deux onglets, ou un retry) qui
+  // se chevauchent pouvaient tous les deux lire `wasCompleted = false`, et le
+  // second à écrire écrasait le `completed_at` déjà posé par le premier avec
+  // sa propre valeur recalculée depuis une vue tout aussi périmée — la quête
+  // repassait "non complétée" puis se re-complétait plus tard, régénérant de
+  // l'XP pour la même completion.
+  //
+  // Étape A : upsert la progression SEULE, sans jamais inclure `completed_at`
+  // dans le payload. PostgREST ne génère une clause SET que pour les colonnes
+  // présentes dans l'objet envoyé : cette écriture ne touche donc jamais
+  // `completed_at`, quel que soit l'état de `existingByKey`.
+  const progressRows = getQuests().map((quest) => ({
+    user_id: userId,
+    quest_id: quest.id,
+    expires_at: quest.expiresAt,
+    progress: computeProgressFromRuns(quest, realRuns, { utmbIndex }),
+  }));
   const { error: upsertError } = await sb
     .from("user_quests")
-    .upsert(rows, { onConflict: "user_id,quest_id,expires_at" });
+    .upsert(progressRows, { onConflict: "user_id,quest_id,expires_at" });
   if (upsertError) {
     console.error("[run-sync] syncQuests upsert", upsertError);
     return 0;
   }
+
+  // Étape B : pour chaque quête que notre lecture pense fraîchement
+  // complétée, update conditionnel `completed_at is null`. Cette condition
+  // est évaluée par Postgres au moment de l'écriture (pas au moment de notre
+  // lecture plus haut) : c'est un compare-and-set atomique. Si un sync
+  // concurrent a déjà posé `completed_at` entre-temps, cet update affecte 0
+  // ligne (`won` vide) et on ne crédite pas l'XP une seconde fois.
+  let xpGained = 0;
+  for (const quest of getQuests()) {
+    const progress = computeProgressFromRuns(quest, realRuns, { utmbIndex });
+    const existing = existingByKey.get(`${quest.id}::${quest.expiresAt}`);
+    const wasCompleted = !!existing?.completed_at;
+    if (progress < quest.target || wasCompleted) continue;
+
+    const { data: won, error: completeError } = await sb
+      .from("user_quests")
+      .update({ completed_at: new Date().toISOString() })
+      .eq("user_id", userId)
+      .eq("quest_id", quest.id)
+      .eq("expires_at", quest.expiresAt)
+      .is("completed_at", null)
+      .select("quest_id");
+    if (completeError) {
+      console.error("[run-sync] syncQuests complete", completeError);
+      continue;
+    }
+    if (won && won.length > 0) xpGained += quest.xpReward;
+  }
   return xpGained;
 }
 
+/** Hardening 23/12/26 (post-audit, race XP) : un read-then-write (select xp,
+ *  puis update xp = ancienne_valeur + montant) perd silencieusement de l'XP
+ *  quand deux syncs du même utilisateur se chevauchent (ex : deux onglets).
+ *  On tente d'abord l'incrément atomique côté DB (migration
+ *  0003_increment_profile_xp.sql, xp = xp + montant dans la même requête
+ *  SQL). Si la RPC échoue — notamment si cette migration n'a pas encore été
+ *  jouée sur ce projet Supabase — on retombe sur l'ancien comportement
+ *  read-then-write, pour que ce code reste fonctionnel (juste pas encore
+ *  parfaitement atomique) avant comme après l'application de la migration. */
 async function grantXp(userId: string, amount: number) {
   if (amount <= 0) return;
   const sb = getSupabaseBrowserClient();
+
+  const { error: rpcError } = await sb.rpc("increment_profile_xp", {
+    p_user_id: userId,
+    p_amount: amount,
+  });
+  if (!rpcError) return;
+  console.warn(
+    "[run-sync] grantXp: RPC increment_profile_xp indisponible, fallback read-then-write (migration 0003 appliquée ?)",
+    rpcError,
+  );
+
   const { data: profile } = await sb
     .from("profiles")
     .select("xp")
