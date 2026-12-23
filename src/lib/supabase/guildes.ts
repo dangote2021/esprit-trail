@@ -61,7 +61,12 @@ type RunTotals = { km: number; elevation: number; runs: number };
 
 async function fetchRunTotalsByUser(): Promise<Map<string, RunTotals>> {
   const sb = getSupabaseBrowserClient();
-  const { data, error } = await sb.from("runs").select("user_id, distance, elevation");
+  // Hardening 23/12/26 : lit la vue publique restreinte (user_id, distance,
+  // elevation, date) plutôt que la table `runs` elle-même -- cf. migration
+  // 0004_runs_public_stats_view.sql.
+  const { data, error } = await sb
+    .from("runs_public_stats")
+    .select("user_id, distance, elevation");
   const totals = new Map<string, RunTotals>();
   if (error || !data) {
     console.error("[guildes] fetchRunTotalsByUser", error);
