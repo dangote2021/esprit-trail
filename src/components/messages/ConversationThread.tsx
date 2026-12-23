@@ -479,7 +479,7 @@ export default function ConversationThread({
       {attachOpen && (
         <AttachSheet
           onClose={() => setAttachOpen(false)}
-          onAttach={(token, label) => {
+          onAttach={(token) => {
             // Insère le token dans le draft, séparé par espaces si du texte est déjà là
             setDraft((prev) => {
               const sep = prev && !prev.endsWith(" ") ? " " : "";
@@ -487,7 +487,6 @@ export default function ConversationThread({
             });
             // Optionnel : nous pourrions aussi auto-envoyer ici, mais laisser
             // à l'utilisateur le choix d'ajouter du texte avant.
-            console.debug("[Attach]", label);
           }}
         />
       )}

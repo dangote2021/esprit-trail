@@ -50,8 +50,13 @@ Plan d'entraînement perso généré par **Claude Sonnet 4.6**. Tu donnes ton ob
 - **Tailwind CSS 3.4** + design tokens custom
 - **Supabase** (auth + DB + RLS)
 - **Claude Sonnet 4.6** pour le coach IA
-- **Strava OAuth 2.0** pour la sync
 - **Vercel** pour le deploy auto depuis GitHub
+
+> Intégration Strava retirée (27/09/26) : refus d'accès API par Strava au
+> motif de l'usage d'IA sur les données. Garmin/Coros/Suunto n'ont jamais
+> dépassé le stade de stub désactivé — seul `lib/watches/garmin.ts` existe
+> encore, en commentaire. Les sorties se saisissent via le tracker GPS natif
+> de l'app ou en manuel.
 
 ---
 
@@ -69,8 +74,8 @@ Env vars :
 ANTHROPIC_API_KEY=sk-ant-...     # pour le coach IA
 NEXT_PUBLIC_SUPABASE_URL=...
 NEXT_PUBLIC_SUPABASE_ANON_KEY=...
-STRAVA_CLIENT_ID=...
-STRAVA_CLIENT_SECRET=...
+SUPABASE_SERVICE_ROLE_KEY=...    # server-only
+NEXT_PUBLIC_SITE_URL=...         # pour les liens de partage/OG hors Vercel
 ```
 
 ---
@@ -86,7 +91,7 @@ ravito/
 │   │   ├── character.ts  # Types + palettes avatar SIMS
 │   │   ├── trailer-class.ts  # 5 classes RPG avec stats biais
 │   │   ├── data/         # Mock data
-│   │   └── watches/      # Adaptateurs Strava, Garmin, Coros, Suunto
+│   │   └── watches/      # garmin.ts = stub désactivé (pas d'intégration montre native)
 │   └── styles/
 └── supabase/migrations/
 ```

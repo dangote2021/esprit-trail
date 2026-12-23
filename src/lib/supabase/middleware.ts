@@ -73,8 +73,13 @@ export async function updateSession(request: NextRequest) {
   }
 
   // Routes publiques : auth, API OAuth, landing, concept, legal, support, static
-  // Important pour App/Play Stores : /privacy + /contact doivent être accessibles
-  // sans login (exigence des stores pour la review).
+  // Important pour App/Play Stores : /legal/privacy + /contact doivent être
+  // accessibles sans login (exigence des stores pour la review).
+  //
+  // Nettoyage 23/12/26 : /privacy et /mentions (top-level) retirés — ces
+  // pages n'ont jamais existé en dehors de /legal/privacy et /legal/mentions,
+  // déjà couverts par le startsWith("/legal") ci-dessous. Entrées mortes qui
+  // ne correspondaient à aucune route réelle.
   const isPublicRoute =
     pathname === "/" ||
     pathname.startsWith("/login") ||
@@ -82,8 +87,6 @@ export async function updateSession(request: NextRequest) {
     pathname.startsWith("/auth") ||
     pathname.startsWith("/about") ||
     pathname.startsWith("/legal") ||
-    pathname.startsWith("/privacy") ||
-    pathname.startsWith("/mentions") ||
     pathname.startsWith("/contact") ||
     pathname.startsWith("/install") ||
     pathname.startsWith("/organisateurs") ||

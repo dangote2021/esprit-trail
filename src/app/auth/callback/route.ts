@@ -14,6 +14,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import type { AuthError, EmailOtpType } from "@supabase/supabase-js";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
+import { sanitizeNextPath } from "@/lib/site";
 
 // Mapping des messages Supabase → codes courts
 // Côté /login, on affiche un message FR dédié par code (cf. login/page.tsx).
@@ -38,7 +39,8 @@ function redirectToLogin(origin: string, code: string, next?: string | null) {
 
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = new URL(request.url);
-  const next = searchParams.get("next") ?? "/";
+  // Hardening 23/12/26 (anti open-redirect) : voir lib/site.ts#sanitizeNextPath
+  const next = sanitizeNextPath(searchParams.get("next"));
 
   const tokenHash = searchParams.get("token_hash");
   const type = searchParams.get("type") as EmailOtpType | null;

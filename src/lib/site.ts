@@ -36,3 +36,18 @@ export function getSiteHost(): string {
 
 export const SITE_URL = getSiteUrl();
 export const SITE_HOST = getSiteHost();
+
+// ====== NEXT-PATH SANITIZATION (anti open-redirect) ======
+// Hardening 23/12/26 : auth/callback construisait `${origin}${next}` à partir
+// du paramètre `?next=` sans validation. Un lien comme
+// `/login?next=@evil.com/phish` produit `https://ravito.app@evil.com/phish`,
+// qu'un navigateur interprète comme une redirection vers evil.com (userinfo
+// avant le @ ignoré). On n'accepte donc que des chemins strictement internes :
+// un seul "/" initial (jamais "//", host-relative), jamais de schéma, "@" ou
+// "\" qui permettraient de faire pointer la cible vers une autre origine.
+export function sanitizeNextPath(next: string | null | undefined): string {
+  if (!next) return "/";
+  if (!/^\/(?!\/)[^\s]*$/.test(next)) return "/";
+  if (next.includes("://") || next.includes("@") || next.includes("\\")) return "/";
+  return next;
+}

@@ -2,7 +2,8 @@ import type { Config } from "tailwindcss";
 
 const config: Config = {
   content: [
-    "./src/pages/**/*.{js,ts,jsx,tsx,mdx}",
+    // Nettoyage 23/12/26 : ./src/pages/**/* retiré — ce projet n'utilise que
+    // l'App Router, src/pages/ n'a jamais existé ici (glob mort, 0 effet).
     "./src/components/**/*.{js,ts,jsx,tsx,mdx}",
     "./src/app/**/*.{js,ts,jsx,tsx,mdx}",
   ],

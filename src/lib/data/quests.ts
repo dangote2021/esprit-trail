@@ -1,22 +1,35 @@
 import type { Quest } from "@/lib/types";
 
-// Aujourd'hui + N jours (ISO)
+// Hardening 23/12/26 (post-audit, quêtes qui "sautent" côté client) : ces
+// trois fonctions utilisaient getDate()/getDay()/setHours(), qui lisent et
+// écrivent dans le FUSEAU LOCAL de la machine qui exécute le code. getQuests()
+// tourne tantôt côté serveur (Vercel, fuseau UTC par défaut), tantôt côté
+// client (run-sync.ts, "use client", fuseau du navigateur de l'utilisateur,
+// ex. Europe/Paris = UTC+1/+2) — donc le même "aujourd'hui" produisait deux
+// `expiresAt` ISO différents selon qui calculait, décalés d'1 à 2h. Comme
+// `user_quests` est clé par (user_id, quest_id, expires_at), ce décalage
+// pouvait faire persister deux lignes différentes pour la "même" quête du
+// jour selon où syncQuests() tournait, avec un risque de voir une quête déjà
+// complétée repasser "non complétée" (et son XP re-déclenché) sous l'autre
+// clé. Fix : ancrer explicitement ces calculs sur le calendrier UTC
+// (setUTCHours/getUTCDay/getUTCDate) partout, pour que "aujourd'hui" et "cette
+// semaine" soient déterministes quel que soit l'endroit où getQuests() tourne.
 const addDays = (n: number) => {
   const d = new Date();
-  d.setDate(d.getDate() + n);
+  d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString();
 };
 const endOfToday = () => {
   const d = new Date();
-  d.setHours(23, 59, 59, 999);
+  d.setUTCHours(23, 59, 59, 999);
   return d.toISOString();
 };
 const endOfWeek = () => {
   const d = new Date();
-  const day = d.getDay(); // 0 = dimanche
+  const day = d.getUTCDay(); // 0 = dimanche
   const diff = day === 0 ? 0 : 7 - day;
-  d.setDate(d.getDate() + diff);
-  d.setHours(23, 59, 59, 999);
+  d.setUTCDate(d.getUTCDate() + diff);
+  d.setUTCHours(23, 59, 59, 999);
   return d.toISOString();
 };
 
