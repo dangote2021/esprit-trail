@@ -51,7 +51,11 @@ async function fetchProfiles(): Promise<ProfileRow[]> {
 
 async function fetchRuns(): Promise<RunRow[]> {
   const sb = getSupabaseBrowserClient();
-  const { data, error } = await sb.from("runs").select("user_id, elevation");
+  // Hardening 23/12/26 : lit la vue publique restreinte (user_id, elevation,
+  // distance, date) plutôt que la table `runs` elle-même -- cf. migration
+  // 0004_runs_public_stats_view.sql. `runs` passera en lecture privée
+  // (auth.uid() = user_id) une fois ce changement déployé et vérifié.
+  const { data, error } = await sb.from("runs_public_stats").select("user_id, elevation");
   if (error) {
     console.error("[leaderboard] fetchRuns", error);
     return [];
@@ -63,7 +67,7 @@ type DistanceRunRow = { user_id: string; distance: number | string | null };
 
 async function fetchRunDistances(): Promise<Map<string, number>> {
   const sb = getSupabaseBrowserClient();
-  const { data, error } = await sb.from("runs").select("user_id, distance");
+  const { data, error } = await sb.from("runs_public_stats").select("user_id, distance");
   const totals = new Map<string, number>();
   if (error) {
     console.error("[leaderboard] fetchRunDistances", error);
