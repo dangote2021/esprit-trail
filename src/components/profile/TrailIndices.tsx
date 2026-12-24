@@ -3,9 +3,21 @@
 // ====== TrailIndices ======
 // Bloc UTMB Index + ITRA Performance Index du profil. Aucune donnée mock :
 // l'utilisateur saisit lui-même ses vrais index (depuis son compte UTMB /
-// ITRA officiel). Profil neuf = encart d'invitation. Stockage localStorage.
+// ITRA officiel). Profil neuf = encart d'invitation.
+//
+// Stockage localStorage pour la lecture/écriture instantanée hors-ligne,
+// synchronisé en best-effort vers profiles.utmb_index /
+// itra_performance_index / utmb_category_index quand l'utilisateur est
+// authentifié (hardening 23/12/26, 🟡 de l'audit) : ces colonnes existent
+// déjà en base et sont lues par le profil public (/u/[username]), le
+// classement officiel UTMB/ITRA et les quêtes liées à l'index — un index
+// saisi mais resté local n'était donc visible que sur l'appareil qui l'a
+// saisi. Si la base a déjà une valeur (saisie depuis un autre appareil), elle
+// prévaut sur le localStorage ; sinon, un local existant est poussé une fois
+// vers la base (backfill des saisies faites avant ce fix).
 
 import { useEffect, useState } from "react";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import {
   loadIndices,
   saveIndices,
@@ -15,6 +27,36 @@ import {
   type TrailIndices as Indices,
   type UtmbCategory,
 } from "@/lib/trail-indices";
+
+type ProfileIndexRow = {
+  utmb_index: number | null;
+  itra_performance_index: number | null;
+  utmb_category_index: Partial<Record<UtmbCategory, number | null>> | null;
+};
+
+async function pushIndicesToSupabase(indices: Indices) {
+  try {
+    const supabase = getSupabaseBrowserClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { error } = await (supabase.from("profiles") as any).upsert({
+      id: user.id,
+      utmb_index: indices.utmb,
+      itra_performance_index: indices.itra,
+      utmb_category_index: indices.cat,
+      updated_at: new Date().toISOString(),
+    });
+    if (error) {
+      console.warn("[TrailIndices] Supabase upsert failed:", error.message);
+    }
+  } catch (e) {
+    // Pas bloquant — le localStorage reste la sauvegarde de référence
+    console.warn("[TrailIndices] Supabase client unavailable:", e);
+  }
+}
 
 const CATS: UtmbCategory[] = ["XS", "S", "M", "L", "XL"];
 
@@ -38,6 +80,55 @@ export default function TrailIndices() {
     const refresh = () => setIndices(loadIndices());
     window.addEventListener(INDICES_EVENT, refresh);
     window.addEventListener("storage", refresh);
+
+    // Sync Supabase best-effort (cf. commentaire en tête de fichier).
+    (async () => {
+      try {
+        const supabase = getSupabaseBrowserClient();
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        if (!user) return;
+        const { data } = await (supabase.from("profiles") as any) // eslint-disable-line @typescript-eslint/no-explicit-any
+          .select("utmb_index, itra_performance_index, utmb_category_index")
+          .eq("id", user.id)
+          .maybeSingle();
+        const row = data as ProfileIndexRow | null;
+        if (!row) return;
+
+        const dbHasAny =
+          row.utmb_index != null ||
+          row.itra_performance_index != null ||
+          Object.values(row.utmb_category_index ?? {}).some((v) => v != null);
+
+        if (dbHasAny) {
+          // La base a déjà une valeur (autre appareil, ou sync précédente) :
+          // elle prévaut sur le localStorage de cet appareil.
+          setIndices((prev) => ({
+            utmb: row.utmb_index ?? prev.utmb,
+            itra: row.itra_performance_index ?? prev.itra,
+            cat: {
+              XS: row.utmb_category_index?.XS ?? prev.cat.XS,
+              S: row.utmb_category_index?.S ?? prev.cat.S,
+              M: row.utmb_category_index?.M ?? prev.cat.M,
+              L: row.utmb_category_index?.L ?? prev.cat.L,
+              XL: row.utmb_category_index?.XL ?? prev.cat.XL,
+            },
+          }));
+        } else {
+          // Backfill ponctuel : saisie locale antérieure à ce fix, jamais
+          // synchronisée — on la pousse pour qu'elle devienne visible sur
+          // le profil public / classement officiel / quêtes liées à l'index.
+          const local = loadIndices();
+          if (hasAnyIndex(local)) {
+            await pushIndicesToSupabase(local);
+          }
+        }
+      } catch {
+        /* pas bloquant — le localStorage reste affiché */
+      }
+    })();
+
     return () => {
       window.removeEventListener(INDICES_EVENT, refresh);
       window.removeEventListener("storage", refresh);
@@ -57,6 +148,8 @@ export default function TrailIndices() {
     saveIndices(draft);
     setIndices(draft);
     setEditing(false);
+    // Best-effort, non bloquant — l'UI a déjà le localStorage à jour.
+    void pushIndicesToSupabase(draft);
   }
 
   // ===== Mode édition =====

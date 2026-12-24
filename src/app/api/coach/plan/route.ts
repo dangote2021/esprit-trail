@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getSupabaseUser } from "@/lib/supabase/server";
 
 // ====== COACH IA CLAUDE — GÉNÉRATION DE PLAN D'ENTRAÎNEMENT TRAIL ======
 //
@@ -724,6 +725,15 @@ function coachTipForPhase(phase: Phase, week: number, goal: Goal): string {
 
 export async function POST(req: NextRequest) {
   try {
+    // Défense en profondeur (audit 23/12/26, 🟠) : cette route appelle l'API
+    // Anthropic payante et ne doit dépendre que du middleware pour son auth.
+    // Si jamais isPublicRoute (middleware.ts) est un jour mal reconfiguré,
+    // cette vérification reste le dernier rempart avant l'appel facturé.
+    const user = await getSupabaseUser();
+    if (!user) {
+      return NextResponse.json({ error: "unauthenticated" }, { status: 401 });
+    }
+
     const body = await req.json();
     const goal = (body.goal as Goal) || "first-ultra";
     const weeklyKm = body.currentLevel?.weeklyKm ?? 30;
