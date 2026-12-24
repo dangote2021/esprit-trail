@@ -12,7 +12,8 @@ import {
   daysUntilDraw,
   findChallengeBySlug,
 } from "@/lib/data/bib-challenges";
-import { MY_RUNS } from "@/lib/data/me";
+import { getSupabaseUser } from "@/lib/supabase/server";
+import { fetchRealRunnerDataServer } from "@/lib/supabase/real-runner-server";
 import LotoActions from "./LotoActions";
 
 interface PageProps {
@@ -68,8 +69,12 @@ export default async function LotoDetailPage({ params }: PageProps) {
     year: "numeric",
   });
 
-  // Volume 30 jours du user (mock à partir de MY_RUNS) → éligibilité
-  const userVolume = computeUserVolume30d(MY_RUNS);
+  // Volume 30 jours du user — vraies sorties Supabase (audit 23/12/26, C4 :
+  // venait de MY_RUNS, la persona de démo, pour tout visiteur). `[]` pour un
+  // visiteur non connecté donne 0% d'éligibilité, ce qui est exact.
+  const user = await getSupabaseUser();
+  const real = await fetchRealRunnerDataServer(user?.id ?? null);
+  const userVolume = computeUserVolume30d(real?.runs ?? []);
   const elig = computeEligibility(c, userVolume);
 
   return (

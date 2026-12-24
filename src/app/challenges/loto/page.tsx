@@ -11,7 +11,8 @@ import {
   daysUntilDraw,
   type BibChallenge,
 } from "@/lib/data/bib-challenges";
-import { MY_RUNS } from "@/lib/data/me";
+import { getSupabaseUser } from "@/lib/supabase/server";
+import { fetchRealRunnerDataServer } from "@/lib/supabase/real-runner-server";
 import InviteFriendsCard from "@/components/invite/InviteFriendsCard";
 
 export const metadata: Metadata = {
@@ -33,8 +34,15 @@ const ACCENTS: Record<BibChallenge["accent"], { border: string; bg: string; text
   gold:   { border: "border-gold/50",   bg: "bg-gold/10",   text: "text-gold",   chip: "bg-gold/15"   },
 };
 
-export default function LotoListPage() {
-  const userVolume = computeUserVolume30d(MY_RUNS);
+export default async function LotoListPage() {
+  // Audit 23/12/26, C4 : userVolume venait de MY_RUNS (persona de démo),
+  // identique pour tout visiteur. Vraies sorties Supabase désormais ; `[]`
+  // pour un visiteur non connecté (ou sans sortie enregistrée) donne 0% —
+  // exact pour quelqu'un qui n'a encore rien de tracké sur ce compte, pas
+  // une donnée fictive comme avant.
+  const user = await getSupabaseUser();
+  const real = await fetchRealRunnerDataServer(user?.id ?? null);
+  const userVolume = computeUserVolume30d(real?.runs ?? []);
   return (
     <main className="mx-auto max-w-lg px-5 safe-top pb-12 space-y-6">
       {/* Header */}
